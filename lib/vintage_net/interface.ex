@@ -725,6 +725,7 @@ defmodule VintageNet.Interface do
     # so it can't fail.
 
     RouteManager.clear_route(ifname)
+    PropertyTable.delete(VintageNet, ["interface", ifname, "dhcp_options"])
   end
 
   defp rm(files) do
