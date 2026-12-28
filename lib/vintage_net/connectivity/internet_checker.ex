@@ -142,7 +142,7 @@ defmodule VintageNet.Connectivity.InternetChecker do
     # pinging those addresses would be inconclusive.
     ping_list =
       HostList.create_ping_list(state.configured_hosts)
-      |> Enum.filter(&Inspector.routed_address?(state.ifname, &1))
+      |> Enum.filter(fn {ip, _port} -> Inspector.routed_address?(state.ifname, ip) end)
 
     %{state | ping_list: ping_list}
   end
