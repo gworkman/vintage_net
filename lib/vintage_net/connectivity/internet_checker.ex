@@ -55,17 +55,13 @@ defmodule VintageNet.Connectivity.InternetChecker do
 
   @impl GenServer
   def handle_continue(:continue, %{ifname: ifname} = state) do
-    VintageNet.subscribe(lower_up_property(ifname))
+    VintageNet.subscribe(["interface", ifname, "lower_up"])
+    VintageNet.subscribe(["interface", ifname, "addresses"])
 
     # Always run ifup and ifdown depending on the interface even
     # if it's redundant. There may have been a crash and this will
     # get our connectivity status back in sync.
-    new_state =
-      if VintageNet.get(lower_up_property(ifname)) do
-        state |> ifup() |> report_connectivity("ifup")
-      else
-        state |> ifdown() |> report_connectivity("ifdown")
-      end
+    new_state = update_link(state)
 
     {:noreply, new_state, new_state.check_logic.interval}
   end
@@ -78,30 +74,21 @@ defmodule VintageNet.Connectivity.InternetChecker do
   end
 
   def handle_info(
-        {VintageNet, ["interface", ifname, "lower_up"], _old_value, false, _meta},
+        {VintageNet, ["interface", ifname, property], _old_value, _new_value, _meta},
         %{ifname: ifname} = state
-      ) do
-    new_state = state |> ifdown() |> report_connectivity("ifdown")
+      )
+      when property in ["lower_up", "addresses"] do
+    new_state = update_link(state)
 
     {:noreply, new_state, new_state.check_logic.interval}
   end
 
-  def handle_info(
-        {VintageNet, ["interface", ifname, "lower_up"], _old_value, true, _meta},
-        %{ifname: ifname} = state
-      ) do
-    new_state = state |> ifup() |> report_connectivity("ifup")
-
-    {:noreply, new_state, new_state.check_logic.interval}
-  end
-
-  def handle_info(
-        {VintageNet, ["interface", ifname, "lower_up"], _old_value, nil, _meta},
-        %{ifname: ifname} = state
-      ) do
-    # The interface was completely removed!
-    new_state = state |> ifdown() |> report_connectivity("removed!")
-    {:noreply, new_state, new_state.check_logic.interval}
+  defp update_link(state) do
+    if Inspector.ready?(state.ifname) do
+      state |> ifup() |> report_connectivity("ifup")
+    else
+      state |> ifdown() |> report_connectivity("ifdown")
+    end
   end
 
   defp ifdown(state) do
@@ -187,9 +174,5 @@ defmodule VintageNet.Connectivity.InternetChecker do
     # will optimize out redundant updates if they really are redundant.
     RouteManager.set_connection_status(state.ifname, state.check_logic.connectivity, why)
     state
-  end
-
-  defp lower_up_property(ifname) do
-    ["interface", ifname, "lower_up"]
   end
 end

@@ -73,7 +73,7 @@ defmodule VintageNet do
   Interface connection status
 
   * `:disconnected` - The interface doesn't exist or it's not connected
-  * `:lan` - The interface is connected to the LAN, but may not be able
+  * `:lan` - The interface is up and has an IP address, but may not be able to
     reach the Internet
   * `:internet` - Packets going through the interface should be able to
     reach the Internet

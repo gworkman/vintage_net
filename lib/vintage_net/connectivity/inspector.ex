@@ -86,6 +86,19 @@ defmodule VintageNet.Connectivity.Inspector do
   end
 
   @doc """
+  Returns true if the interface is up and has an IP address
+
+  IPv6 link-local addresses don't count since Linux adds them to every interface that's up.
+  """
+  @spec ready?(VintageNet.ifname()) :: boolean()
+  def ready?(ifname) do
+    addresses = VintageNet.get(["interface", ifname, "addresses"], [])
+
+    VintageNet.get(["interface", ifname, "lower_up"]) == true and
+      Enum.any?(addresses, &(&1.scope != :link))
+  end
+
+  @doc """
   Returns true if the specified address is not on the network interface
 
   This function is useful for checking whether an address is on the Internet if

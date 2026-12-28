@@ -169,6 +169,8 @@ defmodule VintageNet.PowerManager.PMControlTest do
     property = ["interface", @test_ifname, "connection"]
     PropertyTable.put(VintageNet, property, :disconnected)
     PropertyTable.put(VintageNet, ["interface", @test_ifname, "lower_up"], true)
+    address = %{family: :inet, scope: :universe, address: {192, 168, 1, 2}}
+    PropertyTable.put(VintageNet, ["interface", @test_ifname, "addresses"], [address])
     start_supervised!({InternetChecker, @test_ifname})
     VintageNet.subscribe(property)
 
