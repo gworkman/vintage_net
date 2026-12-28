@@ -6,6 +6,8 @@ defmodule VintageNet.Interface.IfupDaemon do
   @moduledoc """
   Wrap MuonTrap.Daemon to start and stop a program based on whether the network is up
 
+  If the program exits successfully while the network is up, it's started again.
+
   Unlike MuonTrap.Daemon, the arguments are called out in the child_spec so it looks like
   this:
 
@@ -23,6 +25,8 @@ defmodule VintageNet.Interface.IfupDaemon do
           args: [binary()],
           opts: keyword()
         ]
+
+  @restart_delay 1_000
 
   @enforce_keys [:ifname, :command, :args]
   defstruct [:ifname, :command, :args, :opts, :pid]
@@ -89,10 +93,28 @@ defmodule VintageNet.Interface.IfupDaemon do
     {:noreply, stop_daemon(state)}
   end
 
+  def handle_info({:DOWN, _ref, :process, pid, _reason}, %{pid: pid} = state) do
+    Process.send_after(self(), :restart_daemon, @restart_delay)
+    {:noreply, %{state | pid: nil}}
+  end
+
+  def handle_info({:DOWN, _ref, :process, _pid, _reason}, state) do
+    {:noreply, state}
+  end
+
+  def handle_info(:restart_daemon, state) do
+    if VintageNet.get(lower_up_property(state.ifname)) do
+      {:noreply, start_daemon(state)}
+    else
+      {:noreply, state}
+    end
+  end
+
   defp start_daemon(%{pid: nil} = state) do
     Logger.debug("[vintage_net(#{state.ifname})] starting #{state.command}")
 
     {:ok, pid} = MuonTrap.Daemon.start_link(state.command, state.args, state.opts)
+    _ = Process.monitor(pid)
     %{state | pid: pid}
   end
 
