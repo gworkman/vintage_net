@@ -420,7 +420,8 @@ defmodule VintageNet.Interface do
         {:ioctl_done, ioctl_pid, result},
         :configured,
         %__MODULE__{inflight_ioctls: inflight} = data
-      ) do
+      )
+      when is_map_key(inflight, ioctl_pid) do
     # debug(data, ":configured -> ioctl done")
 
     {{from, _mfargs}, new_inflight} = Map.pop(inflight, ioctl_pid)
@@ -646,6 +647,10 @@ defmodule VintageNet.Interface do
   def handle_event(:info, {:EXIT, _pid, _reason}, _state, data) do
     # Ignore latent or expected command runner and ioctl exits
     # debug(data, "#{inspect(state)} -> process exit (ignoring)")
+    {:keep_state, data}
+  end
+
+  def handle_event(:info, {:ioctl_done, _pid, _result}, _state, data) do
     {:keep_state, data}
   end
 
