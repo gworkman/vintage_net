@@ -18,7 +18,8 @@ defmodule VintageNet.InterfacesMonitor do
   require Logger
 
   defstruct port: nil,
-            interface_info: %{}
+            interface_info: %{},
+            previous_info: nil
 
   @spec start_link(any()) :: GenServer.on_start()
   def start_link(args) do
@@ -93,6 +94,23 @@ defmodule VintageNet.InterfacesMonitor do
     {:noreply, state}
   end
 
+  defp handle_report(state, :resync) do
+    previous_info = state.previous_info || state.interface_info
+    %{state | interface_info: %{}, previous_info: previous_info}
+  end
+
+  defp handle_report(%{previous_info: %{}} = state, :synced) do
+    infos = Map.values(state.interface_info)
+    ifnames = Enum.map(infos, & &1.ifname)
+
+    for {_ifindex, %{ifname: ifname}} <- state.previous_info, ifname not in ifnames do
+      Info.clear_properties(ifname)
+    end
+
+    Enum.each(infos, &Info.update_address_properties/1)
+    %{state | previous_info: nil}
+  end
+
   defp handle_report(state, {:newlink, ifname, ifindex, link_report}) do
     new_info =
       get_or_create_info(state, ifindex, ifname)
@@ -112,7 +130,7 @@ defmodule VintageNet.InterfacesMonitor do
     new_info =
       get_or_create_info(state, ifindex)
       |> Info.newaddr(address_report)
-      |> Info.update_address_properties()
+      |> update_address_properties(state)
 
     %{state | interface_info: Map.put(state.interface_info, ifindex, new_info)}
   end
@@ -121,7 +139,7 @@ defmodule VintageNet.InterfacesMonitor do
     new_info =
       get_or_create_info(state, ifindex)
       |> Info.deladdr(address_report)
-      |> Info.update_address_properties()
+      |> update_address_properties(state)
 
     %{state | interface_info: Map.put(state.interface_info, ifindex, new_info)}
   end
@@ -145,7 +163,7 @@ defmodule VintageNet.InterfacesMonitor do
 
         %{info | ifname: ifname}
         |> Info.update_present()
-        |> Info.update_address_properties()
+        |> update_address_properties(state)
 
       _missing ->
         hw_path = HWPath.query(ifname)
@@ -162,7 +180,16 @@ defmodule VintageNet.InterfacesMonitor do
 
       _missing ->
         # Race between address and link notifications?
-        Info.new("__unknown")
+        case state.previous_info do
+          %{^ifindex => info} -> %{info | addresses: []}
+          _ -> Info.new("__unknown")
+        end
     end
   end
+
+  # Address lists are partial during a resync, so wait for it to complete
+  defp update_address_properties(info, %{previous_info: nil}),
+    do: Info.update_address_properties(info)
+
+  defp update_address_properties(info, _state), do: info
 end

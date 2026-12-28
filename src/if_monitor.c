@@ -71,6 +71,9 @@ struct netif
     // Sequence numbers for requests
     int seq;
 
+    // Dumps left before Elixir is back in sync after an overflow
+    int resync_dumps;
+
     // Netlink buffering
     char nlbuf[8192]; // See MNL_SOCKET_BUFFER_SIZE
 };
@@ -591,6 +594,16 @@ static void write_buff(const ei_x_buff *buff)
         errx(EXIT_FAILURE, "write wasn't able to send %d chars all at once!", buff->index);
 }
 
+static void write_atom(const char *atom)
+{
+    ei_x_buff buff;
+    if (ei_x_new_with_version(&buff) < 0 || ei_x_encode_atom(&buff, atom) < 0)
+        err(EXIT_FAILURE, "ei_x_encode_atom");
+
+    write_buff(&buff);
+    ei_x_free(&buff);
+}
+
 static int netif_build_notification(const struct nlmsghdr *nlh, void *data)
 {
     (void)data;
@@ -629,26 +642,12 @@ static int netif_build_notification(const struct nlmsghdr *nlh, void *data)
 
 static void handle_notification(struct netif *nb, int bytecount)
 {
-    if (mnl_cb_run(nb->nlbuf, bytecount, 0, 0, netif_build_notification, NULL) == MNL_CB_ERROR)
+    int rc = mnl_cb_run(nb->nlbuf, bytecount, 0, 0, netif_build_notification, NULL);
+    if (rc == MNL_CB_ERROR)
         err(EXIT_FAILURE, "mnl_cb_run");
-}
 
-static void nl_link_process(struct netif *nb)
-{
-    int bytecount = mnl_socket_recvfrom(nb->nl_link, nb->nlbuf, sizeof(nb->nlbuf));
-    if (bytecount <= 0)
-        err(EXIT_FAILURE, "mnl_socket_recvfrom(nl_link)");
-
-    handle_notification(nb, bytecount);
-}
-
-static void nl_addr_process(struct netif *nb)
-{
-    int bytecount = mnl_socket_recvfrom(nb->nl_addr, nb->nlbuf, sizeof(nb->nlbuf));
-    if (bytecount <= 0)
-        err(EXIT_FAILURE, "mnl_socket_recvfrom(nl_addr)");
-
-    handle_notification(nb, bytecount);
+    if (rc == MNL_CB_STOP && nb->resync_dumps > 0 && --nb->resync_dumps == 0)
+        write_atom("synced");
 }
 
 static void request_all_interfaces(struct netif *nb)
@@ -690,6 +689,37 @@ static void request_all_interfaces(struct netif *nb)
         err(EXIT_FAILURE, "mnl_socket_send(RTM_GETADDR)");
 }
 
+static void discard_notifications(struct netif *nb, struct mnl_socket *nl)
+{
+    while (recv(mnl_socket_get_fd(nl), nb->nlbuf, sizeof(nb->nlbuf), MSG_DONTWAIT) >= 0 ||
+           errno == ENOBUFS || errno == EINTR)
+        ;
+}
+
+static void resync(struct netif *nb)
+{
+    discard_notifications(nb, nb->nl_link);
+    discard_notifications(nb, nb->nl_addr);
+
+    write_atom("resync");
+    nb->resync_dumps = 2;
+    request_all_interfaces(nb);
+}
+
+static void nl_process(struct netif *nb, struct mnl_socket *nl)
+{
+    int bytecount = mnl_socket_recvfrom(nl, nb->nlbuf, sizeof(nb->nlbuf));
+    if (bytecount < 0 && errno == ENOBUFS)
+    {
+        resync(nb);
+        return;
+    }
+    if (bytecount <= 0)
+        err(EXIT_FAILURE, "mnl_socket_recvfrom");
+
+    handle_notification(nb, bytecount);
+}
+
 int main(int argc, char *argv[])
 {
     (void)argc;
@@ -727,10 +757,10 @@ int main(int argc, char *argv[])
             err(EXIT_FAILURE, "poll");
         }
 
-        if (fdset[0].revents & (POLLIN | POLLHUP))
-            nl_link_process(&nb);
-        if (fdset[1].revents & (POLLIN | POLLHUP))
-            nl_addr_process(&nb);
+        if (fdset[0].revents & (POLLIN | POLLHUP | POLLERR))
+            nl_process(&nb, nb.nl_link);
+        if (fdset[1].revents & (POLLIN | POLLHUP | POLLERR))
+            nl_process(&nb, nb.nl_addr);
         if (fdset[2].revents & (POLLIN | POLLHUP))
             break;
     }
